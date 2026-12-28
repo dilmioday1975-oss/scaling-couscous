@@ -1,0 +1,61 @@
+name: Build ODEY LAN
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Works with an uploaded .zip or with extracted files.
+      - name: Prepare project
+        run: |
+          set -e
+          src="$GITHUB_WORKSPACE"
+          if [ -f ODEY-LAN.zip ]; then
+            src="$RUNNER_TEMP/proj"
+            mkdir -p "$src"
+            unzip -q ODEY-LAN.zip -d "$src"
+          fi
+          settings=$(find "$src" \( -name settings.gradle -o -name settings.gradle.kts \) -not -path '*/__MACOSX/*' | head -n 1)
+          [ -n "$settings" ] || { echo "settings.gradle not found"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$settings")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ODEY-LAN-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$PROJECT_DIR"/app/build/outputs/apk/debug/*.apk ODEY-LAN.apk
+          gh release create "build-${{ github.run_number }}-${{ github.run_attempt }}" ODEY-LAN.apk \
+            --repo "${{ github.repository }}" \
+            --title "ODEY LAN build ${{ github.run_number }}" \
+            --notes "Debug APK built from ${{ github.sha }}"
